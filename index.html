@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentic-workflow — pipeline metrics</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1: #fcfcfb; --page: #f9f9f7;
+    --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --baseline: #c3c2b7; --border: rgba(11,11,11,0.10);
+    --bar: #2a78d6; --bar-soft: #9ec5f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1: #1a1a19; --page: #0d0d0d;
+      --ink: #ffffff; --ink-2: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
+      --bar: #3987e5; --bar-soft: #184f95;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1: #1a1a19; --page: #0d0d0d;
+    --ink: #ffffff; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
+    --bar: #3987e5; --bar-soft: #184f95;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body.viz-root {
+    background: var(--page); color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 24px; max-width: 1080px; margin: 0 auto;
+  }
+  h1 { font-size: 22px; font-weight: 650; }
+  .sub { color: var(--ink-2); margin: 4px 0 20px; font-size: 13px; }
+  section { background: var(--surface-1); border: 1px solid var(--border);
+            border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+  h2 { font-size: 14px; font-weight: 600; color: var(--ink-2);
+       text-transform: uppercase; letter-spacing: .04em; margin-bottom: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr));
+           gap: 12px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border);
+          border-radius: 10px; padding: 14px 16px; }
+  .tile .v { font-size: 26px; font-weight: 650; }
+  .tile .l { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th { text-align: left; color: var(--muted); font-weight: 500;
+       border-bottom: 1px solid var(--baseline); padding: 4px 10px 6px 0; }
+  td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid);
+       font-variant-numeric: tabular-nums; }
+  td.name { font-variant-numeric: normal; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .num { text-align: right; }
+  th.num { text-align: right; }
+  .pbar { display: inline-block; vertical-align: middle; width: 90px; height: 8px;
+          background: var(--grid); border-radius: 4px; overflow: hidden; margin-right: 8px; }
+  .pbar > i { display: block; height: 100%; background: var(--bar); border-radius: 4px; }
+  .chart-wrap { overflow-x: auto; }
+  svg text { font: 12px system-ui, sans-serif; fill: var(--muted); }
+  svg .val { fill: var(--ink-2); }
+  .tip { position: fixed; pointer-events: none; background: var(--surface-1);
+         border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px;
+         font-size: 12.5px; color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.15);
+         display: none; z-index: 10; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 20px; }
+  footer a { color: var(--ink-2); }
+</style>
+</head>
+<body class="viz-root">
+  <h1>agentic-workflow — pipeline metrics</h1>
+  <p class="sub" id="sub">loading…</p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section>
+    <h2>Tokens per run</h2>
+    <div class="chart-wrap" id="runsChart"></div>
+  </section>
+
+  <section>
+    <h2>Lenses</h2>
+    <table id="lensTable"></table>
+  </section>
+
+  <section>
+    <h2>Findings by area</h2>
+    <div class="chart-wrap" id="areaChart"></div>
+  </section>
+
+  <section>
+    <h2>Repos</h2>
+    <table id="repoTable"></table>
+  </section>
+
+  <footer>
+    Weekly deterministic aggregate from the review-pipeline metrics sink ·
+    schema + contract: <a href="https://github.com/so77id/agentic-workflow">so77id/agentic-workflow</a>
+    → <code>plugins/agentic-workflow/docs/metrics-schema.md</code> ·
+    generated <span id="gen"></span>
+  </footer>
+
+  <div class="tip" id="tip"></div>
+
+<script>
+const n = x => x == null ? "—" : x.toLocaleString("en-US");
+const pct = x => x == null ? "—" : Math.round(x * 100) + "%";
+const tip = document.getElementById("tip");
+function hover(el, html) {
+  el.addEventListener("mousemove", e => {
+    tip.innerHTML = html; tip.style.display = "block";
+    tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 10) + "px";
+  });
+  el.addEventListener("mouseleave", () => tip.style.display = "none");
+}
+
+function barChart(mount, items, valueOf, labelOf, tipOf) {
+  const W = Math.max(520, items.length * 90 + 60), H = 220, pad = {t: 14, r: 10, b: 46, l: 10};
+  const max = Math.max(...items.map(valueOf), 1);
+  const bw = Math.min(48, (W - pad.l - pad.r) / items.length - 12);
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  // recessive hairline grid: quarters
+  for (let i = 1; i <= 3; i++) {
+    const y = pad.t + (H - pad.t - pad.b) * (1 - i / 4);
+    const g = document.createElementNS(svgNS, "line");
+    g.setAttribute("x1", pad.l); g.setAttribute("x2", W - pad.r);
+    g.setAttribute("y1", y); g.setAttribute("y2", y);
+    g.setAttribute("stroke", "var(--grid)"); g.setAttribute("stroke-width", "1");
+    svg.appendChild(g);
+  }
+  items.forEach((it, i) => {
+    const v = valueOf(it);
+    const x = pad.l + i * ((W - pad.l - pad.r) / items.length) + 6;
+    const h = Math.max(3, (H - pad.t - pad.b) * v / max);
+    const y = H - pad.b - h;
+    const r = document.createElementNS(svgNS, "path");
+    // thin bar, 4px rounded data-end, flat at the baseline
+    const rr = Math.min(4, bw / 2);
+    r.setAttribute("d", `M${x},${H - pad.b} L${x},${y + rr} Q${x},${y} ${x + rr},${y} L${x + bw - rr},${y} Q${x + bw},${y} ${x + bw},${y + rr} L${x + bw},${H - pad.b} Z`);
+    r.setAttribute("fill", "var(--bar)");
+    svg.appendChild(r);
+    // hit target bigger than the mark
+    const hit = document.createElementNS(svgNS, "rect");
+    hit.setAttribute("x", x - 6); hit.setAttribute("y", pad.t);
+    hit.setAttribute("width", bw + 12); hit.setAttribute("height", H - pad.t - pad.b);
+    hit.setAttribute("fill", "transparent");
+    hover(hit, tipOf(it));
+    svg.appendChild(hit);
+    const t = document.createElementNS(svgNS, "text");
+    t.setAttribute("x", x + bw / 2); t.setAttribute("y", H - pad.b + 16);
+    t.setAttribute("text-anchor", "middle");
+    t.textContent = labelOf(it);
+    svg.appendChild(t);
+    const v2 = document.createElementNS(svgNS, "text");
+    v2.setAttribute("x", x + bw / 2); v2.setAttribute("y", y - 6);
+    v2.setAttribute("text-anchor", "middle"); v2.setAttribute("class", "val");
+    v2.textContent = n(v);
+    svg.appendChild(v2);
+  });
+  const base = document.createElementNS(svgNS, "line");
+  base.setAttribute("x1", pad.l); base.setAttribute("x2", W - pad.r);
+  base.setAttribute("y1", H - pad.b); base.setAttribute("y2", H - pad.b);
+  base.setAttribute("stroke", "var(--baseline)");
+  svg.appendChild(base);
+  mount.appendChild(svg);
+}
+
+fetch("data/aggregate.json").then(r => r.json()).then(a => {
+  const t = a.totals, dr = t.date_range || ["—", "—"];
+  document.getElementById("sub").textContent =
+    `${t.runs} run${t.runs === 1 ? "" : "s"} · ${dr[0]} → ${dr[1]} · all consumer repos`;
+  document.getElementById("gen").textContent = a.generated_at;
+
+  const tiles = [
+    [n(t.runs), "pipeline runs"],
+    [n(t.tokens), "tokens total"],
+    [pct(a.verifier.agreement), "verifier↔human agreement"],
+    [n(Object.values(a.areas).reduce((s, x) => s + x, 0)), "unique findings"],
+  ];
+  document.getElementById("tiles").innerHTML = tiles.map(([v, l]) =>
+    `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  barChart(document.getElementById("runsChart"), a.series,
+    s => s.tokens, s => (s.repo.split("/")[1] || "") + "#" + (s.pr ?? "—"),
+    s => `<b>${s.run_id}</b><br>${s.date} · ${s.mode}<br>${n(s.tokens)} tokens · ${s.findings_unique} findings<br>plugin ${s.plugin_version}`);
+
+  const lensRows = Object.keys(a.lenses).sort().map(name => {
+    const b = a.lenses[name];
+    const p = b.precision;
+    return `<tr><td class="name">${name}</td>
+      <td class="num">${b.runs}</td>
+      <td class="num">${n(b.tokens)}</td>
+      <td class="num">${b.findings_reported}</td>
+      <td><span class="pbar"><i style="width:${p == null ? 0 : p * 100}%"></i></span>${pct(p)}</td>
+      <td class="num">${pct(b.evidence_rate)}</td>
+      <td class="num">${b.deflated}</td>
+      <td class="num">${b.rechecks_total ? b.rechecks_resolved + "/" + b.rechecks_total : "—"}</td>
+      <td class="num">${n(b.tokens_per_accepted)}</td></tr>`;
+  }).join("");
+  document.getElementById("lensTable").innerHTML =
+    `<tr><th>lens</th><th class="num">runs</th><th class="num">tokens</th>
+     <th class="num">reported</th><th>precision</th><th class="num">evidence</th>
+     <th class="num">deflated</th><th class="num">rechecks</th>
+     <th class="num">tokens/accepted</th></tr>` + lensRows;
+
+  const areas = Object.entries(a.areas).sort((x, y) => y[1] - x[1]);
+  barChart(document.getElementById("areaChart"), areas,
+    e => e[1], e => e[0],
+    e => `<b>area: ${e[0]}</b><br>${e[1]} finding${e[1] === 1 ? "" : "s"}`);
+
+  document.getElementById("repoTable").innerHTML =
+    `<tr><th>repo</th><th class="num">runs</th><th class="num">tokens</th>
+     <th class="num">last run</th><th class="num">plugin</th></tr>` +
+    Object.keys(a.repos).sort().map(name => {
+      const r = a.repos[name];
+      return `<tr><td class="name">${name}</td><td class="num">${r.runs}</td>
+        <td class="num">${n(r.tokens)}</td><td class="num">${r.last_date}</td>
+        <td class="num">${r.last_plugin_version}</td></tr>`;
+    }).join("");
+}).catch(e => {
+  document.getElementById("sub").textContent = "failed to load data/aggregate.json — " + e;
+});
+</script>
+</body>
+</html>
