@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'">
 <title>agentic-workflow — pipeline metrics</title>
 <style>
   .viz-root {
@@ -105,16 +106,34 @@
   <div class="tip" id="tip"></div>
 
 <script>
+// Data from the aggregate is UNTRUSTED (sink comments can be written by any
+// GitHub user once the repo is public). Never interpolate it into innerHTML —
+// every data value reaches the DOM through textContent / createElement /
+// setAttribute only. See WP-M2 review finding SEC-1.
 const n = x => x == null ? "—" : x.toLocaleString("en-US");
 const pct = x => x == null ? "—" : Math.round(x * 100) + "%";
 const tip = document.getElementById("tip");
-function hover(el, html) {
+// tipLines: array of plain strings, rendered as text-only rows.
+function hover(el, tipLines) {
   el.addEventListener("mousemove", e => {
-    tip.innerHTML = html; tip.style.display = "block";
+    tip.replaceChildren();
+    tipLines.forEach((ln, i) => {
+      if (i) tip.appendChild(document.createElement("br"));
+      tip.appendChild(document.createTextNode(ln));
+    });
+    tip.style.display = "block";
     tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 10) + "px";
   });
   el.addEventListener("mouseleave", () => tip.style.display = "none");
 }
+function el(tag, opts = {}) {
+  const e = document.createElement(tag);
+  if (opts.text != null) e.textContent = opts.text;
+  if (opts.cls) e.className = opts.cls;
+  return e;
+}
+function cell(text, cls) { return el("td", { text, cls: cls || "" }); }
+function row(cells) { const tr = el("tr"); cells.forEach(c => tr.appendChild(c)); return tr; }
 
 function barChart(mount, items, valueOf, labelOf, tipOf) {
   const W = Math.max(520, items.length * 90 + 60), H = 220, pad = {t: 14, r: 10, b: 46, l: 10};
@@ -169,6 +188,18 @@ function barChart(mount, items, valueOf, labelOf, tipOf) {
   mount.appendChild(svg);
 }
 
+function headerRow(labels) {
+  const tr = el("tr");
+  labels.forEach(([txt, cls]) => {
+    const th = el("th", { text: txt }); if (cls) th.className = cls; tr.appendChild(th);
+  });
+  return tr;
+}
+function tbl(mount, header, rows) {
+  const t = document.getElementById(mount);
+  t.replaceChildren(); t.appendChild(header); rows.forEach(r => t.appendChild(r));
+}
+
 fetch("data/aggregate.json").then(r => r.json()).then(a => {
   const t = a.totals, dr = t.date_range || ["—", "—"];
   document.getElementById("sub").textContent =
@@ -181,46 +212,50 @@ fetch("data/aggregate.json").then(r => r.json()).then(a => {
     [pct(a.verifier.agreement), "verifier↔human agreement"],
     [n(Object.values(a.areas).reduce((s, x) => s + x, 0)), "unique findings"],
   ];
-  document.getElementById("tiles").innerHTML = tiles.map(([v, l]) =>
-    `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  const tmount = document.getElementById("tiles");
+  tiles.forEach(([v, l]) => {
+    const d = el("div", { cls: "tile" });
+    d.appendChild(el("div", { cls: "v", text: v }));
+    d.appendChild(el("div", { cls: "l", text: l }));
+    tmount.appendChild(d);
+  });
 
   barChart(document.getElementById("runsChart"), a.series,
-    s => s.tokens, s => (s.repo.split("/")[1] || "") + "#" + (s.pr ?? "—"),
-    s => `<b>${s.run_id}</b><br>${s.date} · ${s.mode}<br>${n(s.tokens)} tokens · ${s.findings_unique} findings<br>plugin ${s.plugin_version}`);
+    s => s.tokens, s => (String(s.repo || "").split("/")[1] || "") + "#" + (s.pr ?? "—"),
+    s => [String(s.run_id), `${s.date} · ${s.mode}`,
+          `${n(s.tokens)} tokens · ${s.findings_unique} findings`,
+          `plugin ${s.plugin_version}`]);
 
-  const lensRows = Object.keys(a.lenses).sort().map(name => {
-    const b = a.lenses[name];
-    const p = b.precision;
-    return `<tr><td class="name">${name}</td>
-      <td class="num">${b.runs}</td>
-      <td class="num">${n(b.tokens)}</td>
-      <td class="num">${b.findings_reported}</td>
-      <td><span class="pbar"><i style="width:${p == null ? 0 : p * 100}%"></i></span>${pct(p)}</td>
-      <td class="num">${pct(b.evidence_rate)}</td>
-      <td class="num">${b.deflated}</td>
-      <td class="num">${b.rechecks_total ? b.rechecks_resolved + "/" + b.rechecks_total : "—"}</td>
-      <td class="num">${n(b.tokens_per_accepted)}</td></tr>`;
-  }).join("");
-  document.getElementById("lensTable").innerHTML =
-    `<tr><th>lens</th><th class="num">runs</th><th class="num">tokens</th>
-     <th class="num">reported</th><th>precision</th><th class="num">evidence</th>
-     <th class="num">deflated</th><th class="num">rechecks</th>
-     <th class="num">tokens/accepted</th></tr>` + lensRows;
+  tbl("lensTable",
+    headerRow([["lens"], ["rounds", "num"], ["tokens", "num"], ["reported", "num"],
+               ["precision"], ["evidence", "num"], ["deflated", "num"],
+               ["rechecks", "num"], ["tokens/accepted", "num"]]),
+    Object.keys(a.lenses).sort().map(name => {
+      const b = a.lenses[name], p = b.precision;
+      const pcell = el("td");
+      const bar = el("span", { cls: "pbar" });
+      const fill = el("i"); fill.style.width = (p == null ? 0 : p * 100) + "%";
+      bar.appendChild(fill); pcell.appendChild(bar);
+      pcell.appendChild(document.createTextNode(pct(p)));
+      return row([cell(name, "name"), cell(b.rounds, "num"), cell(n(b.tokens), "num"),
+        cell(b.findings_reported, "num"), pcell, cell(pct(b.evidence_rate), "num"),
+        cell(b.deflated, "num"),
+        cell(b.rechecks_total ? b.rechecks_resolved + "/" + b.rechecks_total : "—", "num"),
+        cell(n(b.tokens_per_accepted), "num")]);
+    }));
 
   const areas = Object.entries(a.areas).sort((x, y) => y[1] - x[1]);
   barChart(document.getElementById("areaChart"), areas,
     e => e[1], e => e[0],
-    e => `<b>area: ${e[0]}</b><br>${e[1]} finding${e[1] === 1 ? "" : "s"}`);
+    e => [`area: ${e[0]}`, `${e[1]} finding${e[1] === 1 ? "" : "s"}`]);
 
-  document.getElementById("repoTable").innerHTML =
-    `<tr><th>repo</th><th class="num">runs</th><th class="num">tokens</th>
-     <th class="num">last run</th><th class="num">plugin</th></tr>` +
+  tbl("repoTable",
+    headerRow([["repo"], ["runs", "num"], ["tokens", "num"], ["last run", "num"], ["plugin", "num"]]),
     Object.keys(a.repos).sort().map(name => {
       const r = a.repos[name];
-      return `<tr><td class="name">${name}</td><td class="num">${r.runs}</td>
-        <td class="num">${n(r.tokens)}</td><td class="num">${r.last_date}</td>
-        <td class="num">${r.last_plugin_version}</td></tr>`;
-    }).join("");
+      return row([cell(name, "name"), cell(r.runs, "num"), cell(n(r.tokens), "num"),
+        cell(r.last_date, "num"), cell(r.last_plugin_version, "num")]);
+    }));
 }).catch(e => {
   document.getElementById("sub").textContent = "failed to load data/aggregate.json — " + e;
 });
