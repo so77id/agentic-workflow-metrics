@@ -211,16 +211,19 @@ fetch("data/aggregate.json").then(r => r.json()).then(a => {
     `${t.runs} run${t.runs === 1 ? "" : "s"} · ${dr[0]} → ${dr[1]} · all consumer repos`;
   document.getElementById("gen").textContent = a.generated_at;
 
-  // Distinct session models across runs — a tiering-readiness signal
-  // (metrics-report 2026-08-10): 1 model means model tiering (P7) is not yet
-  // assessable, so this is surfaced at a glance next to the headline stats.
-  const models = new Set((a.series || []).map(s => s.session_model).filter(Boolean));
+  // Distinct session models — a tiering-readiness signal (metrics-report
+  // 2026-08-10): 1 model means model tiering (P7) is not yet assessable. Read
+  // the aggregate's models map (aggregate.py owns the count); fall back to
+  // series only for older aggregates without it.
+  const modelCount = a.models
+    ? Object.keys(a.models).length
+    : new Set((a.series || []).map(s => s.session_model).filter(Boolean)).size;
   const tiles = [
     [n(t.runs), "pipeline runs"],
     [n(t.tokens), "tokens total"],
     [pct(a.verifier.agreement), "verifier↔human agreement"],
     [n(Object.values(a.areas).reduce((s, x) => s + x, 0)), "unique findings"],
-    [String(models.size), models.size < 2 ? "model (tiering N/A yet)" : "models"],
+    [String(modelCount), modelCount === 1 ? "model (tiering N/A yet)" : "models"],
   ];
   const tmount = document.getElementById("tiles");
   tiles.forEach(([v, l]) => {
