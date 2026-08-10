@@ -96,6 +96,11 @@
     <table id="repoTable"></table>
   </section>
 
+  <section>
+    <h2>Contributors</h2>
+    <table id="userTable"></table>
+  </section>
+
   <footer>
     Weekly deterministic aggregate from the review-pipeline metrics sink ·
     schema + contract: <a href="https://github.com/so77id/agentic-workflow">so77id/agentic-workflow</a>
@@ -255,6 +260,15 @@ fetch("data/aggregate.json").then(r => r.json()).then(a => {
       const r = a.repos[name];
       return row([cell(name, "name"), cell(r.runs, "num"), cell(n(r.tokens), "num"),
         cell(r.last_date, "num"), cell(r.last_plugin_version, "num")]);
+    }));
+
+  const users = a.users || {};
+  tbl("userTable",
+    headerRow([["user"], ["runs", "num"], ["tokens", "num"], ["findings", "num"], ["last run", "num"]]),
+    Object.keys(users).sort((x, y) => users[y].runs - users[x].runs).map(name => {
+      const u = users[name];
+      return row([cell(name, "name"), cell(u.runs, "num"), cell(n(u.tokens), "num"),
+        cell(u.findings, "num"), cell(u.last_date, "num")]);
     }));
 }).catch(e => {
   document.getElementById("sub").textContent = "failed to load data/aggregate.json — " + e;
